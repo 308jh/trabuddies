@@ -614,3 +614,16 @@ details.items li .eyebrow { display: block; margin-top: 2px; }
 .splash-name { margin: 18px 0 0; font-size: 2rem; font-weight: 800; letter-spacing: 1px; text-transform: uppercase; }
 .splash-text::after { content: ''; display: inline-block; width: 1.4em; text-align: left; animation: dots 1.4s steps(4, end) infinite; }
 @keyframes dots { 0% { content: ''; } 25% { content: '.'; } 50% { content: '..'; } 75%, 100% { content: '...'; } }
+
+
+/* ---------- sign in / create account pages ---------- */
+.auth-card { max-width: 420px; margin: 8vh auto 0; text-align: left; animation: fadeUp 0.5s both; }
+.auth-logo { display: flex; justify-content: center; margin-bottom: 10px; }
+.auth-card h2 { margin: 6px 0 4px; text-align: center; font-size: 1.6rem; font-weight: 800; letter-spacing: 1px; text-transform: uppercase; }
+.auth-card > .muted { margin: 0 0 14px; text-align: center; font-size: 14px; }
+.auth-card input { margin-bottom: 12px; }
+.auth-card button[type='submit'] { width: 100%; margin-top: 4px; }
+.auth-switch { margin: 18px 0 0; text-align: center; font-size: 14px; color: rgba(255, 255, 255, 0.75); }
+.auth-switch a { color: var(--accent); font-weight: 700; text-decoration: none; border-bottom: 1px dashed var(--accent); }
+.auth-switch a:hover { opacity: 0.8; }
+a.auth-btn { display: block; margin-top: 16px; padding: 14px; text-align: center; font-size: 12px; font-weight: 800; letter-spacing: 2px; text-transform: uppercase; text-decoration: none; background: #fff; color: #000; border-radius: var(--radius); }
