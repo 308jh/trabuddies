@@ -1,15 +1,32 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
   <defs>
-    <linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="512" y2="512">
-      <stop offset="0" stop-color="#4f46e5"/>
-      <stop offset="1" stop-color="#06b6d4"/>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0d1530"/>
+      <stop offset="1" stop-color="#070a16"/>
     </linearGradient>
-    <clipPath id="left">
-      <rect x="0" y="0" width="256" height="512"/>
-    </clipPath>
+    <linearGradient id="t" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#9fdff5"/>
+    </linearGradient>
+    <linearGradient id="l" gradientUnits="userSpaceOnUse" x1="6" y1="60" x2="60" y2="6">
+      <stop offset="0" stop-color="#4cc9f0" stop-opacity="0"/>
+      <stop offset="0.45" stop-color="#4cc9f0" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#4cc9f0"/>
+    </linearGradient>
+    <mask id="m" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#fff"/>
+      <line x1="2" y1="64" x2="64" y2="2" stroke="#000" stroke-width="3.6"/>
+    </mask>
   </defs>
-  <rect width="512" height="512" rx="112" fill="url(#g)"/>
-  <path d="M256 92C176 92 118 152 118 228c0 84 94 150 138 206 44-56 138-122 138-206C394 152 336 92 256 92Z" fill="#fff" fill-opacity=".72"/>
-  <path d="M256 92C176 92 118 152 118 228c0 84 94 150 138 206 44-56 138-122 138-206C394 152 336 92 256 92Z" fill="#fff" clip-path="url(#left)"/>
-  <circle cx="256" cy="226" r="56" fill="url(#g)"/>
+  <rect x="1" y="1" width="62" height="62" rx="14" fill="url(#bg)" stroke="#4cc9f0" stroke-opacity="0.35"/>
+  <g transform="translate(6.4 6.4) scale(0.8)">
+    <g mask="url(#m)" fill="url(#t)">
+      <polygon points="4,9 60,9 55,18 9,18"/>
+      <polygon points="28,18 36,18 36,52 28,58"/>
+    </g>
+    <path d="M6 60 L60 6" fill="none" stroke="url(#l)" stroke-width="1.4" stroke-linecap="round"/>
+    <g transform="translate(22.2 43.8) rotate(-45)" fill="#4cc9f0" stroke="#04121a" stroke-width="0.9" stroke-linejoin="round">
+      <path d="M7.7 0 L-1.1 -1.87 L-4.4 -7.04 L-6.38 -7.04 L-5.06 -1.43 L-7.92 -1.1 L-9.02 -3.08 L-10.34 -3.08 L-9.68 0 L-10.34 3.08 L-9.02 3.08 L-7.92 1.1 L-5.06 1.43 L-6.38 7.04 L-4.4 7.04 L-1.1 1.87 Z"/>
+    </g>
+  </g>
 </svg>

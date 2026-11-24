@@ -4,12 +4,16 @@ import { supabase } from './supabaseClient'
 import AuthForm from './AuthForm'
 import Dashboard from './Dashboard'
 import TripDetail from './TripDetail'
+import Logo from './Logo'
+import LoadingScreen from './LoadingScreen'
 import type { Trip } from './Trips'
 
 export default function App() {
   const [session, setSession] = useState<Session | null>(null)
   const [loading, setLoading] = useState(true)
   const [selectedTrip, setSelectedTrip] = useState<Trip | null>(null)
+  const [ready, setReady] = useState(false) // false while the loading screen should show
+  const signedIn = !!session
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
@@ -27,14 +31,25 @@ export default function App() {
     document.documentElement.classList.toggle('in-app', !!session)
   }, [session])
 
-  if (loading) return <p className="muted">Loading...</p>
+  // the animated loading screen plays once each time you enter the app (login or reopening it)
+  useEffect(() => {
+    if (!signedIn) {
+      setReady(false)
+      return
+    }
+    const t = setTimeout(() => setReady(true), 2600)
+    return () => clearTimeout(t)
+  }, [signedIn])
+
+  if (loading) return null
   if (!session) return <AuthForm />
+  if (!ready) return <LoadingScreen />
 
   return (
     <div>
       <header className="app-header">
         <div className="brand">
-          <img src="/logo.svg" alt="" width={36} height={36} />
+          <Logo size={36} />
           <span>TraBuddies</span>
         </div>
         <div className="header-right">
