@@ -3,6 +3,7 @@ import { supabase } from './supabaseClient'
 import type { Trip } from './Trips'
 import Receipts from './Receipts'
 import Balances from './Balances'
+import ShareTrip from './ShareTrip'
 
 export type Member = { id: number; user_id: string | null; display_name: string }
 
@@ -17,6 +18,7 @@ export default function TripDetail({
 }) {
   const [members, setMembers] = useState<Member[]>([])
   const [isCreator, setIsCreator] = useState(false)
+  const [joinCode, setJoinCode] = useState('')
   const [email, setEmail] = useState('')
   const [guestName, setGuestName] = useState('')
   const [message, setMessage] = useState('')
@@ -40,10 +42,13 @@ export default function TripDetail({
   useEffect(() => {
     supabase
       .from('trips')
-      .select('created_by')
+      .select('created_by, join_code')
       .eq('id', trip.id)
       .single()
-      .then(({ data }) => setIsCreator(data?.created_by === userId))
+      .then(({ data }) => {
+        setIsCreator(data?.created_by === userId)
+        setJoinCode(data?.join_code ?? '')
+      })
   }, [trip.id, userId])
 
   async function addByEmail() {
@@ -87,11 +92,7 @@ export default function TripDetail({
             userId={userId}
             isCreator={isCreator}
           />
-          <Receipts
-            tripId={trip.id}
-            members={members}
-            onChange={() => setVersion((v) => v + 1)}
-          />
+          <Receipts tripId={trip.id} members={members} onChange={() => setVersion((v) => v + 1)} />
         </div>
 
         <div>
@@ -106,24 +107,34 @@ export default function TripDetail({
             </ul>
           </div>
 
-          <div className="card">
-            <h3>Add a friend with an account</h3>
-            <input
-              type="email"
-              placeholder="Friend's email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-            />
-            <button onClick={addByEmail}>Add friend</button>
+          <ShareTrip
+            tripId={trip.id}
+            tripName={trip.name}
+            code={joinCode}
+            isCreator={isCreator}
+            onNewCode={setJoinCode}
+          />
 
-            <h3>Add a guest (no account)</h3>
-            <input
-              placeholder="Guest name"
-              value={guestName}
-              onChange={(e) => setGuestName(e.target.value)}
-            />
-            <button onClick={addGuest}>Add guest</button>
-          </div>
+          {isCreator && (
+            <div className="card">
+              <h3>Add a friend with an account</h3>
+              <input
+                type="email"
+                placeholder="Friend's email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+              <button onClick={addByEmail}>Add friend</button>
+
+              <h3>Add a guest (no account)</h3>
+              <input
+                placeholder="Guest name"
+                value={guestName}
+                onChange={(e) => setGuestName(e.target.value)}
+              />
+              <button onClick={addGuest}>Add guest</button>
+            </div>
+          )}
 
           {message && <p className="muted">{message}</p>}
         </div>

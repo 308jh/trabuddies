@@ -30,6 +30,15 @@ function readForm(e: FormEvent<HTMLFormElement>) {
   }
 }
 
+function hasInvite() {
+  try {
+    const v = JSON.parse(localStorage.getItem('trabuddies.pendingJoin') ?? 'null')
+    return !!v && Date.now() - v.at < 24 * 3600 * 1000
+  } catch {
+    return false
+  }
+}
+
 function Header({ title, subtitle }: { title: string; subtitle: string }) {
   return (
     <>
@@ -38,6 +47,11 @@ function Header({ title, subtitle }: { title: string; subtitle: string }) {
       </div>
       <h2>{title}</h2>
       <p className="muted">{subtitle}</p>
+      {hasInvite() && (
+        <p className="ok-note invite-note">
+          You have a trip invite waiting. Sign in or create an account and you will join it.
+        </p>
+      )}
     </>
   )
 }

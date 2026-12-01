@@ -4,6 +4,7 @@ import type { Session } from '@supabase/supabase-js'
 import { supabase } from './supabaseClient'
 import type { Trip } from './Trips'
 import { computeNet, settleUp } from './settle'
+import JoinTrip from './JoinTrip'
 
 type Member = { id: number; user_id: string | null; display_name: string }
 type ReceiptRow = {
@@ -55,14 +56,19 @@ function Stat({
 export default function Dashboard({
   session,
   onOpen,
+  joinCode,
+  onJoinDone,
 }: {
   session: Session
   onOpen: (t: Trip) => void
+  joinCode?: string | null // a code that arrived through a shared link or QR scan
+  onJoinDone?: () => void
 }) {
   const [rows, setRows] = useState<TripRow[]>([])
   const [loading, setLoading] = useState(true)
   const [name, setName] = useState('')
   const [error, setError] = useState('')
+  const [joining, setJoining] = useState(!!joinCode)
 
   const myId = session.user.id
   const firstName = (session.user.email ?? 'you').split('@')[0]
@@ -71,17 +77,35 @@ export default function Dashboard({
     const { data, error } = await supabase
       .from('trips')
       .select(
-        'id, name, created_at, trip_members(id, user_id, display_name), receipts(id, paid_by, amount, description, splits(owed_by, amount)), payments(id, from_member, to_member, amount, status)'
+        'id, name, created_at, trip_members(id, user_id, display_name), receipts(id, paid_by, amount, description, splits(owed_by, amount)), payments(id, from_member, to_member, amount, status)',
       )
       .order('created_at', { ascending: false })
     if (error) setError(error.message)
     else setRows((data ?? []) as unknown as TripRow[])
     setLoading(false)
+    return (data ?? []) as unknown as TripRow[]
   }, [])
 
   useEffect(() => {
     load()
   }, [load])
+
+  // a new link was opened while the dashboard is showing
+  useEffect(() => {
+    if (joinCode) setJoining(true)
+  }, [joinCode])
+
+  function closeJoin() {
+    setJoining(false)
+    onJoinDone?.()
+  }
+
+  async function joined(tripId: number) {
+    const fresh = await load()
+    closeJoin()
+    const t = fresh.find((x) => x.id === tripId)
+    if (t) open(t)
+  }
 
   // everything below is calculated from the trips, in cents
   const view = useMemo(() => {
@@ -110,7 +134,7 @@ export default function Dashboard({
               r.splits
                 .filter((s) => s.owed_by === me.id)
                 .reduce((a, s) => a + toCents(s.amount), 0),
-            0
+            0,
           )
         : 0
       const myPaid = me
@@ -227,6 +251,8 @@ export default function Dashboard({
 
       {error && <p className="muted">{error}</p>}
 
+      {joining && <JoinTrip initialCode={joinCode} onClose={closeJoin} onJoined={joined} />}
+
       <div className="dash-grid">
         <div>
           <h3>Your trips</h3>
@@ -273,6 +299,14 @@ export default function Dashboard({
                   onKeyDown={(e) => e.key === 'Enter' && createTrip()}
                 />
                 <button onClick={createTrip}>Create trip</button>
+              </div>
+
+              <div className="card new-trip join-card">
+                <span className="eyebrow">Got an invite?</span>
+                <p className="muted small">Join a friend's trip with its code or QR code.</p>
+                <button className="join-btn" onClick={() => setJoining(true)}>
+                  Join a trip
+                </button>
               </div>
             </div>
           )}
