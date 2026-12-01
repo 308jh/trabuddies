@@ -665,3 +665,18 @@ input.code-input { margin: 12px 0; font-family: var(--mono); font-size: 1.5rem; 
 .qr-tile { display: grid; place-items: center; width: fit-content; max-width: 100%; margin: 14px auto 0; padding: 12px; background: #fff; border-radius: 14px; color: #000; font-size: 13px; min-height: 100px; min-width: 100px; }
 .qr-tile img { display: block; max-width: 100%; height: auto; }
 .invite-note { margin: 0 0 12px; text-align: center; }
+
+/* ---------- easier to read: boxes are darker (less see-through), text is brighter ---------- */
+:root {
+  --glass: rgba(10, 14, 30, 0.15);   /* was 0.045 white: almost clear */
+  --dim: rgba(255, 255, 255, 0.78);  /* secondary text was 0.55 */
+  --line: rgba(255, 255, 255, 0.22); /* borders and underlines a bit stronger */
+}
+.card {
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  box-shadow: 0 10px 40px -12px rgba(0, 0, 0, 0.7);
+}
+input::placeholder { color: rgba(255, 255, 255, 0.55); }
+.eyebrow { color: rgba(255, 255, 255, 0.78); }
+.modal-card { background: rgb(10, 14, 30); }
