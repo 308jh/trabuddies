@@ -1,7 +1,9 @@
 import { useMemo, useRef, useState } from 'react'
 import { supabase } from './supabaseClient'
 import type { Member } from './TripDetail'
-import { fmt, splitItemized, toCents } from './split'
+import { convertShares, splitItemized } from './split'
+import { fmtMoney, plain, stepOf, toMinor } from './money'
+import { fmtRate } from './rates'
 import { scanReceipt } from './scanReceipt'
 import StepHead from './Step'
 
@@ -17,6 +19,9 @@ export default function ItemizedForm({
   members,
   description,
   paidBy,
+  tripCur,
+  cur,
+  rate,
   onNeedPayer,
   onSaved,
 }: {
@@ -24,9 +29,16 @@ export default function ItemizedForm({
   members: Member[]
   description: string
   paidBy: number | ''
+  tripCur: string // the trip's currency
+  cur: string // the currency of this receipt
+  rate: number | null // units of the trip currency per 1 unit of `cur`
   onNeedPayer: () => void
   onSaved: () => void
 }) {
+  const toCents = (v: string | number) => toMinor(v, cur)
+  const fmt = (c: number) => fmtMoney(c, cur)
+  const step = stepOf(cur)
+  const foreign = cur !== tripCur
   const [rows, setRows] = useState<Row[]>([blank()])
   const [service, setService] = useState<Charge>({ on: false, rate: '10', manual: null })
   const [tax, setTax] = useState<Charge>({ on: false, rate: '6', manual: null })
@@ -72,11 +84,13 @@ export default function ItemizedForm({
     const res = splitItemized(
       ready.map((r) => ({ cents: toCents(r.amount), memberIds: r.who })),
       extrasCents,
+      step,
     )
     return { subCents, serviceCents, taxCents, adjustCents, extrasCents, ready, ...res }
-  }, [rows, service, tax, adjust])
+  }, [rows, service, tax, adjust, cur])
 
   const grand = calc.subCents + calc.extrasCents
+  const conv = foreign && rate ? convertShares(calc.totals, rate, stepOf(tripCur)) : null
   const incomplete = rows.filter(
     (r) =>
       (r.name.trim() || r.amount.trim()) &&
@@ -87,7 +101,7 @@ export default function ItemizedForm({
   function applyScanCharge(amount: number | null, sub: number, base: Charge): Charge {
     if (amount === null) return { ...base, on: false, manual: null }
     const rate = sub > 0 ? String(Math.round((amount / sub) * 1000) / 10) : base.rate
-    return { on: true, rate, manual: amount.toFixed(2) }
+    return { on: true, rate, manual: plain(toMinor(amount, cur), cur) }
   }
 
   async function onFile(file: File | undefined) {
@@ -105,15 +119,15 @@ export default function ItemizedForm({
           r.items.map((it) => ({
             key: nextKey++,
             name: it.name,
-            amount: it.amount.toFixed(2),
+            amount: plain(toMinor(it.amount, cur), cur),
             who: [],
           })),
         )
         setService((c) => applyScanCharge(r.service, sub, c))
         setTax((c) => applyScanCharge(r.tax, sub, c))
-        setAdjust(r.adjust ? r.adjust.toFixed(2) : '')
-        setPrintedSub(r.subtotal !== null ? r.subtotal.toFixed(2) : '')
-        setPrintedTotal(r.total !== null ? r.total.toFixed(2) : '')
+        setAdjust(r.adjust ? plain(toMinor(r.adjust, cur), cur) : '')
+        setPrintedSub(r.subtotal !== null ? plain(toMinor(r.subtotal, cur), cur) : '')
+        setPrintedTotal(r.total !== null ? plain(toMinor(r.total, cur), cur) : '')
         setScanNote(
           `Found ${r.items.length} item${r.items.length > 1 ? 's' : ''}. Compare every line with your receipt, add anything that is missing, then tick who had each item.`,
         )
@@ -133,11 +147,16 @@ export default function ItemizedForm({
       return setMessage('Please choose who paid the bill (step 2).')
     }
     if (incomplete > 0)
-      return setMessage('Some items are missing a name, an amount, or who had it (step 3).')
-    if (calc.ready.length === 0) return setMessage('Add at least one item (step 3).')
+      return setMessage('Some items are missing a name, an amount, or who had it (step 4).')
+    if (calc.ready.length === 0) return setMessage('Add at least one item (step 4).')
     if (negative)
-      return setMessage('A discount is bigger than what one person ordered. Check step 4.')
+      return setMessage('A discount is bigger than what one person ordered. Check step 5.')
     if (calc.total <= 0) return setMessage('The total must be more than 0.')
+    if (foreign && !(rate && rate > 0))
+      return setMessage(
+        'There is no exchange rate yet. Check the currency (step 3), or type your own rate.',
+      )
+    const conv = foreign ? convertShares(calc.totals, rate!, stepOf(tripCur)) : null
 
     setSaving(true)
     const { error } = await supabase.rpc('add_itemized_receipt', {
@@ -150,7 +169,12 @@ export default function ItemizedForm({
         amount: toCents(r.amount) / 100,
         member_ids: r.who,
       })),
-      shares: [...calc.totals.entries()].map(([member_id, c]) => ({ member_id, amount: c / 100 })),
+      shares: [...(conv ? conv.shares : calc.totals).entries()].map(([member_id, c]) => ({
+        member_id,
+        amount: c / 100,
+      })),
+      orig_currency: foreign ? cur : null,
+      rate: foreign ? rate : null,
     })
     setSaving(false)
     if (error) return setMessage(error.message)
@@ -209,7 +233,7 @@ export default function ItemizedForm({
               inputMode="decimal"
               step="0.01"
               aria-label={`${label} amount`}
-              value={c.manual ?? (cents / 100).toFixed(2)}
+              value={c.manual ?? plain(cents, cur)}
               onChange={(e) => set({ ...c, manual: e.target.value })}
             />
           </div>
@@ -222,7 +246,7 @@ export default function ItemizedForm({
     <>
       <div className="step">
         <StepHead
-          n={3}
+          n={4}
           title="Items on the receipt"
           hint="Scan the receipt or type each dish and drink, then tap who had it."
           required
@@ -322,7 +346,7 @@ export default function ItemizedForm({
 
       <div className="step">
         <StepHead
-          n={4}
+          n={5}
           title="Service charge and tax"
           hint="Turn on only the ones printed on your receipt. They are calculated from the subtotal, or type the exact amount."
         />
@@ -371,7 +395,7 @@ export default function ItemizedForm({
               type="button"
               className="ghost"
               onClick={() =>
-                setAdjust(((calc.adjustCents + toCents(printedTotal) - grand) / 100).toFixed(2))
+                setAdjust(plain(calc.adjustCents + toCents(printedTotal) - grand, cur))
               }
             >
               Put the {fmt(Math.abs(toCents(printedTotal) - grand))} difference into rounding
@@ -381,7 +405,7 @@ export default function ItemizedForm({
 
       {calc.ready.length > 0 && (
         <div className="summary">
-          <StepHead n={5} title="Who pays what" hint="Check this, then save." />
+          <StepHead n={6} title="Who pays what" hint="Check this, then save." />
           {[...calc.totals.entries()].map(([id, c]) => {
             const sub = calc.subtotals.get(id) ?? 0
             return (
@@ -390,14 +414,31 @@ export default function ItemizedForm({
                   {nameOf(id)}
                   {c !== sub && <span className="eyebrow"> items {fmt(sub)}</span>}
                 </span>
-                <span className="amount">{fmt(c)}</span>
+                <span className="amount">
+                  {fmt(c)}
+                  {conv && (
+                    <span className="eyebrow conv">
+                      {' '}
+                      = {fmtMoney(conv.shares.get(id) ?? 0, tripCur)}
+                    </span>
+                  )}
+                </span>
               </div>
             )
           })}
           <div className="line total">
             <span>Total</span>
-            <span className="amount">{fmt(calc.total)}</span>
+            <span className="amount">
+              {fmt(calc.total)}
+              {conv && <span className="eyebrow conv"> = {fmtMoney(conv.total, tripCur)}</span>}
+            </span>
           </div>
+          {conv && rate && (
+            <p className="muted small">
+              Converted at 1 {cur} = {fmtRate(rate)} {tripCur}. Balances and repayments for this
+              trip are in {tripCur}.
+            </p>
+          )}
         </div>
       )}
 

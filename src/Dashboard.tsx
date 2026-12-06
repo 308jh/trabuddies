@@ -5,6 +5,10 @@ import { supabase } from './supabaseClient'
 import type { Trip } from './Trips'
 import { computeNet, settleUp } from './settle'
 import JoinTrip from './JoinTrip'
+import { CURRENCIES, DEFAULT_CURRENCY } from './currencies'
+import { convertMinor, fmtMoney } from './money'
+import { rateBetween } from './rates'
+import { useRates } from './useRates'
 
 type Member = { id: number; user_id: string | null; display_name: string }
 type ReceiptRow = {
@@ -25,13 +29,29 @@ type TripRow = {
   id: number
   name: string
   created_at: string
+  currency: string
   trip_members: Member[]
   receipts: ReceiptRow[]
   payments: PaymentRow[]
 }
 
 const toCents = (n: number) => Math.round(n * 100)
-const money = (cents: number) => (cents / 100).toFixed(2)
+const money = (cents: number, cur: string) => fmtMoney(cents, cur)
+
+function remembered(key: string): string | null {
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+function remember(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value)
+  } catch {
+    /* ignore */
+  }
+}
 
 function Stat({
   label,
@@ -69,6 +89,11 @@ export default function Dashboard({
   const [name, setName] = useState('')
   const [error, setError] = useState('')
   const [joining, setJoining] = useState(!!joinCode)
+  // the currency used for the totals at the top (your trips can be in different currencies)
+  const [shown, setShown] = useState<string | null>(remembered('trabuddies.displayCurrency'))
+  const [newCur, setNewCur] = useState(
+    remembered('trabuddies.lastTripCurrency') ?? DEFAULT_CURRENCY,
+  )
 
   const myId = session.user.id
   const firstName = (session.user.email ?? 'you').split('@')[0]
@@ -77,7 +102,7 @@ export default function Dashboard({
     const { data, error } = await supabase
       .from('trips')
       .select(
-        'id, name, created_at, trip_members(id, user_id, display_name), receipts(id, paid_by, amount, description, splits(owed_by, amount)), payments(id, from_member, to_member, amount, status)',
+        'id, name, created_at, currency, trip_members(id, user_id, display_name), receipts(id, paid_by, amount, description, splits(owed_by, amount)), payments(id, from_member, to_member, amount, status)',
       )
       .order('created_at', { ascending: false })
     if (error) setError(error.message)
@@ -109,13 +134,25 @@ export default function Dashboard({
 
   // everything below is calculated from the trips, in cents
   const view = useMemo(() => {
-    let share = 0 // what the trips really cost YOU (your part of every receipt)
-    let paid = 0 // what you paid upfront out of your own pocket
-    let owed = 0
-    let owe = 0
-    const payments: { key: string; text: string; amount: number; trip: string; get: boolean }[] = []
-    const recent: { id: number; trip: string; title: string; who: string; amount: number }[] = []
-    const approvals: { key: string; text: string; amount: number; trip: TripRow }[] = []
+    const payments: {
+      key: string
+      text: string
+      amount: number
+      trip: string
+      cur: string
+      get: boolean
+    }[] = []
+    const parts: { cur: string; share: number; paid: number; owed: number; owe: number }[] = []
+    const recent: {
+      id: number
+      trip: string
+      cur: string
+      title: string
+      who: string
+      amount: number
+    }[] = []
+    const approvals: { key: string; text: string; amount: number; cur: string; trip: TripRow }[] =
+      []
 
     const cards = rows.map((t) => {
       const me = t.trip_members.find((m) => m.user_id === myId)
@@ -143,10 +180,13 @@ export default function Dashboard({
             .reduce((sum, r) => sum + toCents(r.amount), 0)
         : 0
 
-      share += myShare
-      paid += myPaid
-      if (mine > 0) owed += mine
-      if (mine < 0) owe += -mine
+      parts.push({
+        cur: t.currency ?? DEFAULT_CURRENCY,
+        share: myShare,
+        paid: myPaid,
+        owed: mine > 0 ? mine : 0,
+        owe: mine < 0 ? -mine : 0,
+      })
 
       if (me) {
         for (const p of t.payments ?? []) {
@@ -155,6 +195,7 @@ export default function Dashboard({
               key: String(p.id),
               text: `${nameOf(p.from_member)} says they paid you`,
               amount: toCents(p.amount),
+              cur: t.currency ?? DEFAULT_CURRENCY,
               trip: t,
             })
           }
@@ -167,6 +208,7 @@ export default function Dashboard({
               text: `You pay ${nameOf(p.to)}`,
               amount: p.amount,
               trip: t.name,
+              cur: t.currency ?? DEFAULT_CURRENCY,
               get: false,
             })
           } else if (p.to === me.id) {
@@ -175,6 +217,7 @@ export default function Dashboard({
               text: `${nameOf(p.from)} pays you`,
               amount: p.amount,
               trip: t.name,
+              cur: t.currency ?? DEFAULT_CURRENCY,
               get: true,
             })
           }
@@ -185,6 +228,7 @@ export default function Dashboard({
         recent.push({
           id: r.id,
           trip: t.name,
+          cur: t.currency ?? DEFAULT_CURRENCY,
           title: r.description ?? 'Receipt',
           who: nameOf(r.paid_by),
           amount: toCents(r.amount),
@@ -198,27 +242,62 @@ export default function Dashboard({
         total,
         share: myShare,
         mine,
+        cur: t.currency ?? DEFAULT_CURRENCY,
       }
     })
 
     recent.sort((a, b) => b.id - a.id)
-    return { cards, share, paid, owed, owe, payments, approvals, recent: recent.slice(0, 6) }
+    return { cards, parts, payments, approvals, recent: recent.slice(0, 6) }
   }, [rows, myId])
+
+  // totals across trips, converted into one currency
+  const dc = shown ?? view.parts[0]?.cur ?? DEFAULT_CURRENCY
+  const mixed = view.parts.some((p) => p.cur !== dc)
+  const { set: rateSet, loading: ratesLoading } = useRates(mixed)
+  const totals = useMemo(() => {
+    const t = { share: 0, paid: 0, owed: 0, owe: 0, missing: false, converted: false }
+    for (const p of view.parts) {
+      let f = 1
+      if (p.cur !== dc) {
+        const r = rateBetween(rateSet, p.cur, dc)
+        if (r === null) {
+          t.missing = true
+          continue
+        }
+        f = r
+        t.converted = true
+      }
+      const c = (x: number) => (f === 1 ? x : convertMinor(x, f, dc))
+      t.share += c(p.share)
+      t.paid += c(p.paid)
+      t.owed += c(p.owed)
+      t.owe += c(p.owe)
+    }
+    return t
+  }, [view.parts, dc, rateSet])
+  const note = totals.missing
+    ? ratesLoading
+      ? 'getting exchange rates…'
+      : 'some trips left out: no exchange rate'
+    : totals.converted
+      ? "converted at today's rates"
+      : undefined
 
   async function createTrip() {
     if (!name.trim()) return
-    const { error } = await supabase.from('trips').insert({ name: name.trim() })
+    const { error } = await supabase.from('trips').insert({ name: name.trim(), currency: newCur })
     if (error) {
       setError(error.message)
       return
     }
+    remember('trabuddies.lastTripCurrency', newCur)
     setName('')
     setError('')
     load()
   }
 
   function open(t: TripRow) {
-    onOpen({ id: t.id, name: t.name, created_at: t.created_at })
+    onOpen({ id: t.id, name: t.name, created_at: t.created_at, currency: t.currency })
   }
   function onKey(e: KeyboardEvent, t: TripRow) {
     if (e.key === 'Enter' || e.key === ' ') {
@@ -238,15 +317,33 @@ export default function Dashboard({
         </h1>
       </section>
 
+      <label className="show-in">
+        <span className="eyebrow">Show totals in</span>
+        <select
+          value={dc}
+          aria-label="Currency for the totals"
+          onChange={(e) => {
+            setShown(e.target.value)
+            remember('trabuddies.displayCurrency', e.target.value)
+          }}
+        >
+          {CURRENCIES.map((c) => (
+            <option key={c.code} value={c.code}>
+              {c.code} · {c.name}
+            </option>
+          ))}
+        </select>
+      </label>
+
       <section className="stats">
         <Stat label="Trips" value={String(rows.length)} />
         <Stat
           label="Your spending"
-          value={money(view.share)}
-          note={`you paid ${money(view.paid)} upfront`}
+          value={money(totals.share, dc)}
+          note={`you paid ${money(totals.paid, dc)} upfront${note ? ` · ${note}` : ''}`}
         />
-        <Stat label="You are owed" value={money(view.owed)} tone="pos" />
-        <Stat label="You owe" value={money(view.owe)} tone="neg" />
+        <Stat label="You are owed" value={money(totals.owed, dc)} tone="pos" />
+        <Stat label="You owe" value={money(totals.owe, dc)} tone="neg" />
       </section>
 
       {error && <p className="muted">{error}</p>}
@@ -271,17 +368,17 @@ export default function Dashboard({
                 >
                   <span className="go">→</span>
                   <span className="eyebrow">
-                    {c.members} {c.members === 1 ? 'member' : 'members'} · {c.receipts}{' '}
+                    {c.cur} · {c.members} {c.members === 1 ? 'member' : 'members'} · {c.receipts}{' '}
                     {c.receipts === 1 ? 'receipt' : 'receipts'}
                   </span>
                   <h2>{c.trip.name}</h2>
                   <div className="trip-meta">
-                    <span className="muted">your share {money(c.share)}</span>
+                    <span className="muted">your share {money(c.share, c.cur)}</span>
                     <span className={`chip ${c.mine > 0 ? 'pos' : c.mine < 0 ? 'neg' : ''}`}>
                       {c.mine > 0
-                        ? `gets back ${money(c.mine)}`
+                        ? `gets back ${money(c.mine, c.cur)}`
                         : c.mine < 0
-                          ? `owes ${money(-c.mine)}`
+                          ? `owes ${money(-c.mine, c.cur)}`
                           : c.total === 0
                             ? 'no receipts'
                             : 'settled'}
@@ -298,6 +395,17 @@ export default function Dashboard({
                   onChange={(e) => setName(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && createTrip()}
                 />
+                <select
+                  value={newCur}
+                  onChange={(e) => setNewCur(e.target.value)}
+                  aria-label="Currency of the new trip"
+                >
+                  {CURRENCIES.map((c) => (
+                    <option key={c.code} value={c.code}>
+                      {c.code} · {c.name}
+                    </option>
+                  ))}
+                </select>
                 <button onClick={createTrip}>Create trip</button>
               </div>
 
@@ -328,7 +436,7 @@ export default function Dashboard({
                   >
                     <div className="row-line">
                       <span>{a.text}</span>
-                      <span className="pos-text">{money(a.amount)}</span>
+                      <span className="pos-text">{money(a.amount, a.cur)}</span>
                     </div>
                     <span className="eyebrow">{a.trip.name} · tap to review</span>
                   </li>
@@ -347,7 +455,9 @@ export default function Dashboard({
                   <li key={p.key}>
                     <div className="row-line">
                       <span>{p.text}</span>
-                      <span className={p.get ? 'pos-text' : 'neg-text'}>{money(p.amount)}</span>
+                      <span className={p.get ? 'pos-text' : 'neg-text'}>
+                        {money(p.amount, p.cur)}
+                      </span>
                     </div>
                     <span className="eyebrow">{p.trip}</span>
                   </li>
@@ -366,7 +476,7 @@ export default function Dashboard({
                   <li key={r.id}>
                     <div className="row-line">
                       <span>{r.title}</span>
-                      <span>{money(r.amount)}</span>
+                      <span>{money(r.amount, r.cur)}</span>
                     </div>
                     <span className="eyebrow">
                       {r.trip} · paid by {r.who}

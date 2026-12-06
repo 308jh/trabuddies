@@ -4,6 +4,7 @@ import type { Trip } from './Trips'
 import Receipts from './Receipts'
 import Balances from './Balances'
 import ShareTrip from './ShareTrip'
+import { CURRENCIES, DEFAULT_CURRENCY } from './currencies'
 
 export type Member = { id: number; user_id: string | null; display_name: string }
 
@@ -19,6 +20,8 @@ export default function TripDetail({
   const [members, setMembers] = useState<Member[]>([])
   const [isCreator, setIsCreator] = useState(false)
   const [joinCode, setJoinCode] = useState('')
+  const [currency, setCurrency] = useState(trip.currency ?? DEFAULT_CURRENCY)
+  const [curMsg, setCurMsg] = useState('')
   const [email, setEmail] = useState('')
   const [guestName, setGuestName] = useState('')
   const [message, setMessage] = useState('')
@@ -42,12 +45,13 @@ export default function TripDetail({
   useEffect(() => {
     supabase
       .from('trips')
-      .select('created_by, join_code')
+      .select('created_by, join_code, currency')
       .eq('id', trip.id)
       .single()
       .then(({ data }) => {
         setIsCreator(data?.created_by === userId)
         setJoinCode(data?.join_code ?? '')
+        if (data?.currency) setCurrency(data.currency)
       })
   }, [trip.id, userId])
 
@@ -75,6 +79,13 @@ export default function TripDetail({
     }
   }
 
+  async function changeCurrency(code: string) {
+    setCurMsg('')
+    const { error } = await supabase.rpc('set_trip_currency', { t: trip.id, cur: code })
+    if (error) setCurMsg(error.message)
+    else setCurrency(code)
+  }
+
   return (
     <div>
       <button className="ghost" onClick={onBack}>
@@ -82,6 +93,28 @@ export default function TripDetail({
       </button>
       <span className="eyebrow">Trip</span>
       <h1 className="trip-title">{trip.name}</h1>
+      <div className="trip-currency">
+        <span className="chip">{currency}</span>
+        {isCreator ? (
+          <label>
+            <span className="muted small">Trip currency</span>
+            <select
+              value={currency}
+              onChange={(e) => changeCurrency(e.target.value)}
+              aria-label="Trip currency"
+            >
+              {CURRENCIES.map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.code} · {c.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : (
+          <span className="muted small">All balances and repayments are in {currency}</span>
+        )}
+      </div>
+      {curMsg && <p className="warn">{curMsg}</p>}
 
       <div className="trip-cols">
         <div>
@@ -91,8 +124,14 @@ export default function TripDetail({
             version={version}
             userId={userId}
             isCreator={isCreator}
+            currency={currency}
           />
-          <Receipts tripId={trip.id} members={members} onChange={() => setVersion((v) => v + 1)} />
+          <Receipts
+            tripId={trip.id}
+            members={members}
+            currency={currency}
+            onChange={() => setVersion((v) => v + 1)}
+          />
         </div>
 
         <div>

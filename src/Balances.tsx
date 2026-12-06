@@ -2,10 +2,10 @@ import { useCallback, useEffect, useState } from 'react'
 import { supabase } from './supabaseClient'
 import type { Member } from './TripDetail'
 import { computeNet, settleUp, type PaymentData, type ReceiptData } from './settle'
+import { fmtMoney } from './money'
 
 type PaymentRow = PaymentData & { id: number; created_by: string }
 
-const money = (cents: number) => (cents / 100).toFixed(2)
 const cents = (n: number) => Math.round(n * 100)
 
 export default function Balances({
@@ -14,13 +14,17 @@ export default function Balances({
   version,
   userId,
   isCreator,
+  currency,
 }: {
+  currency: string
   tripId: number
   members: Member[]
   version: number
   userId: string
   isCreator: boolean
 }) {
+  const money = (c: number) => fmtMoney(c, currency)
+
   const [receipts, setReceipts] = useState<ReceiptData[]>([])
   const [payments, setPayments] = useState<PaymentRow[]>([])
   const [error, setError] = useState('')
@@ -100,9 +104,7 @@ export default function Balances({
       ) : (
         <ul>
           {suggestions.map((s, i) => {
-            const waiting = pending.some(
-              (p) => p.from_member === s.from && p.to_member === s.to
-            )
+            const waiting = pending.some((p) => p.from_member === s.from && p.to_member === s.to)
             let action = null
             if (waiting) {
               action = <span className="chip">waiting for approval</span>
@@ -219,7 +221,11 @@ export default function Balances({
                     <button
                       className="act no"
                       onClick={() => {
-                        if (window.confirm('Undo this payment? That money will count as unpaid again.')) {
+                        if (
+                          window.confirm(
+                            'Undo this payment? That money will count as unpaid again.',
+                          )
+                        ) {
                           call('remove_payment', { p: p.id })
                         }
                       }}

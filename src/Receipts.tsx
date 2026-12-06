@@ -2,6 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import { supabase } from './supabaseClient'
 import type { Member } from './TripDetail'
 import ItemizedForm from './ItemizedForm'
+import CurrencyPicker from './CurrencyPicker'
+import { allocate, convertShares } from './split'
+import { convertMinor, fmtMoney, stepOf, toMinor } from './money'
+import { fmtRate } from './rates'
 import StepHead from './Step'
 
 type Receipt = {
@@ -10,6 +14,9 @@ type Receipt = {
   amount: number
   extras: number | null
   description: string | null
+  original_amount: number | null
+  original_currency: string | null
+  fx_rate: number | null
   splits: { owed_by: number; amount: number }[]
   receipt_items: {
     id: number
@@ -19,24 +26,15 @@ type Receipt = {
   }[]
 }
 
-// Split in cents so the shares always add up to the exact total
-function splitEqually(total: number, ids: number[]) {
-  const cents = Math.round(total * 100)
-  const base = Math.floor(cents / ids.length)
-  const extra = cents - base * ids.length
-  return ids.map((id, i) => ({
-    owed_by: id,
-    amount: (base + (i < extra ? 1 : 0)) / 100,
-  }))
-}
-
 export default function Receipts({
   tripId,
   members,
+  currency,
   onChange,
 }: {
   tripId: number
   members: Member[]
+  currency: string // the trip's currency
   onChange: () => void
 }) {
   const [receipts, setReceipts] = useState<Receipt[]>([])
@@ -45,6 +43,9 @@ export default function Receipts({
   const [paidBy, setPaidBy] = useState<number | ''>('')
   const [sharedBy, setSharedBy] = useState<number[]>([])
   const [mode, setMode] = useState<'equal' | 'items'>('equal')
+  const [recCur, setRecCur] = useState(currency) // currency of the receipt being added
+  const [rate, setRate] = useState<number | null>(1) // trip currency per 1 unit of recCur
+  const foreign = recCur !== currency
   const [message, setMessage] = useState('')
   const [errs, setErrs] = useState<{ payer?: boolean; amount?: boolean; shared?: boolean }>({})
   const payerRef = useRef<HTMLDivElement>(null)
@@ -57,7 +58,7 @@ export default function Receipts({
     const { data, error } = await supabase
       .from('receipts')
       .select(
-        'id, paid_by, amount, extras, description, splits(owed_by, amount), receipt_items(id, name, amount, item_shares(member_id))',
+        'id, paid_by, amount, extras, description, original_amount, original_currency, fx_rate, splits(owed_by, amount), receipt_items(id, name, amount, item_shares(member_id))',
       )
       .eq('trip_id', tripId)
       .order('id', { ascending: false })
@@ -69,6 +70,11 @@ export default function Receipts({
     loadReceipts()
   }, [tripId])
 
+  // the trip's currency was changed
+  useEffect(() => {
+    setRecCur(currency)
+  }, [currency])
+
   function toggle(id: number) {
     setSharedBy((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
   }
@@ -79,10 +85,10 @@ export default function Receipts({
   }
 
   async function addReceipt() {
-    const total = parseFloat(amount)
+    const totalMinor = toMinor(amount, recCur)
     const bad = {
       payer: paidBy === '',
-      amount: !total || total <= 0,
+      amount: totalMinor <= 0,
       shared: sharedBy.length === 0,
     }
     if (bad.payer || bad.amount || bad.shared) {
@@ -93,20 +99,42 @@ export default function Receipts({
         bad.payer
           ? 'Please choose who paid the bill (step 2).'
           : bad.amount
-            ? 'Please type the amount (step 3).'
-            : 'Please choose who shared it (step 4).',
+            ? 'Please type the amount (step 4).'
+            : 'Please choose who shared it (step 5).',
+      )
+      return
+    }
+    if (foreign && !(rate && rate > 0)) {
+      setMessage(
+        'There is no exchange rate yet. Check the currency (step 3), or type your own rate.',
       )
       return
     }
     setErrs({})
+
+    // share equally in the receipt's currency, then convert into the trip's currency so that
+    // the converted shares add up exactly to the converted total
+    const orig = new Map(
+      allocate(
+        totalMinor,
+        sharedBy.map(() => 1),
+        stepOf(recCur),
+      ).map((v, i) => [sharedBy[i], v] as [number, number]),
+    )
+    const conv = foreign
+      ? convertShares(orig, rate!, stepOf(currency))
+      : { shares: orig, total: totalMinor }
 
     const { data: receipt, error } = await supabase
       .from('receipts')
       .insert({
         trip_id: tripId,
         paid_by: paidBy,
-        amount: total,
+        amount: conv.total / 100,
         description: description.trim() || null,
+        ...(foreign
+          ? { original_amount: totalMinor / 100, original_currency: recCur, fx_rate: rate }
+          : {}),
       })
       .select('id')
       .single()
@@ -116,10 +144,13 @@ export default function Receipts({
       return
     }
 
-    const rows = splitEqually(total, sharedBy).map((s) => ({
-      receipt_id: receipt.id,
-      ...s,
-    }))
+    const rows = sharedBy
+      .map((id) => ({
+        receipt_id: receipt.id,
+        owed_by: id,
+        amount: (conv.shares.get(id) ?? 0) / 100,
+      }))
+      .filter((x) => x.amount > 0)
     const { error: splitError } = await supabase.from('splits').insert(rows)
 
     if (splitError) {
@@ -219,11 +250,20 @@ export default function Receipts({
         {errs.payer && <p className="bad-note">Choose who paid.</p>}
       </div>
 
+      <div className="step">
+        <StepHead
+          n={3}
+          title="Currency"
+          hint="Pick the currency printed on the receipt. If it is not the trip's currency, today's exchange rate is used."
+        />
+        <CurrencyPicker tripCur={currency} value={recCur} onChange={setRecCur} onRate={setRate} />
+      </div>
+
       {mode === 'equal' ? (
         <>
           <div ref={amountRef} className={`step ${errs.amount ? 'needs' : ''}`}>
             <StepHead
-              n={3}
+              n={4}
               title="How much was the bill?"
               hint="The total amount on the receipt."
               required
@@ -239,10 +279,16 @@ export default function Receipts({
                 setErrs((x) => ({ ...x, amount: false }))
               }}
             />
+            {foreign && rate && toMinor(amount, recCur) > 0 && (
+              <p className="muted small">
+                = {fmtMoney(convertMinor(toMinor(amount, recCur), rate, currency), currency)} at 1{' '}
+                {recCur} = {fmtRate(rate)} {currency}
+              </p>
+            )}
           </div>
           <div ref={sharedRef} className={`step ${errs.shared ? 'needs' : ''}`}>
             <StepHead
-              n={4}
+              n={5}
               title="Who shared it?"
               hint="Tap everyone who should pay a part."
               required
@@ -278,6 +324,9 @@ export default function Receipts({
           members={members}
           description={description}
           paidBy={paidBy}
+          tripCur={currency}
+          cur={recCur}
+          rate={rate}
           onNeedPayer={() => {
             setErrs((e) => ({ ...e, payer: true }))
             payerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -305,7 +354,18 @@ export default function Receipts({
                   <strong>{r.description ?? 'Receipt'}</strong>
                   <span className="eyebrow">paid by {nameOf(r.paid_by)}</span>
                 </div>
-                <span className="amount">{r.amount.toFixed(2)}</span>
+                <span className="amount">
+                  {fmtMoney(toMinor(r.amount, currency), currency)}
+                  {r.original_currency && r.original_amount !== null && r.fx_rate !== null && (
+                    <span className="eyebrow conv">
+                      {fmtMoney(
+                        toMinor(r.original_amount, r.original_currency),
+                        r.original_currency,
+                      )}{' '}
+                      at {fmtRate(r.fx_rate)}
+                    </span>
+                  )}
+                </span>
               </div>
               {r.receipt_items?.length > 0 && (
                 <details className="items">
@@ -321,7 +381,12 @@ export default function Receipts({
                             {it.item_shares.map((x) => nameOf(x.member_id)).join(', ')}
                           </span>
                         </span>
-                        <span className="amount">{it.amount.toFixed(2)}</span>
+                        <span className="amount">
+                          {fmtMoney(
+                            toMinor(it.amount, r.original_currency ?? currency),
+                            r.original_currency ?? currency,
+                          )}
+                        </span>
                       </li>
                     ))}
                     {Number(r.extras) !== 0 && (
@@ -330,7 +395,12 @@ export default function Receipts({
                           {Number(r.extras) > 0 ? 'Service charge, tax' : 'Discount, rounding'}
                           <span className="eyebrow">shared by order</span>
                         </span>
-                        <span className="amount">{Number(r.extras).toFixed(2)}</span>
+                        <span className="amount">
+                          {fmtMoney(
+                            toMinor(Number(r.extras), r.original_currency ?? currency),
+                            r.original_currency ?? currency,
+                          )}
+                        </span>
                       </li>
                     )}
                   </ul>
@@ -339,7 +409,7 @@ export default function Receipts({
               <div className="chips">
                 {r.splits.map((s, i) => (
                   <span key={i} className="chip">
-                    {nameOf(s.owed_by)} {s.amount.toFixed(2)}
+                    {nameOf(s.owed_by)} {fmtMoney(toMinor(s.amount, currency), currency)}
                   </span>
                 ))}
               </div>
