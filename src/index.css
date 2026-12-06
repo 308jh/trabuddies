@@ -754,7 +754,7 @@ button.linklike {
 
 /* ---------- easier to read: boxes are darker (less see-through), text is brighter ---------- */
 :root {
-  --glass: rgba(10, 14, 30, 0.15);   /* was 0.045 white: almost clear */
+  --glass: rgba(10, 14, 30, 0.86);   /* was 0.045 white: almost clear */
   --dim: rgba(255, 255, 255, 0.78);  /* secondary text was 0.55 */
   --line: rgba(255, 255, 255, 0.22); /* borders and underlines a bit stronger */
 }
